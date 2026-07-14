@@ -98,9 +98,25 @@ export function finalizeConfigRegistry(
 		configKey,
 	);
 
-	// Scope IAM grant to the specific config key
+	// Read access to the config object, scoped to the single key.
 	(handler as cdk.aws_lambda.Function).addToRolePolicy(new iam.PolicyStatement({
 		actions: ['s3:GetObject'],
 		resources: [`${configBucket.bucketArn}/${configKey}`],
+	}));
+
+	// s3:ListBucket on the bucket itself. Without it, if the config object is
+	// ever absent to the caller (e.g. the BucketDeployment upload hasn't landed
+	// yet, or is still propagating on a fresh deploy), S3 cannot return a clean
+	// 404 NoSuchKey and instead answers GetObject with a 403 phrased as a
+	// ListBucket denial. The runtime loader (loadConfigFromS3) treats 404 as
+	// "no config, proceed with empty" but rethrows a 403 — so the missing grant
+	// turns a benign missing-object case into a hard cold-start crash that
+	// fails every request with an opaque "not authorized to perform:
+	// s3:ListBucket" error. Granting List keeps the not-found path benign and
+	// matches how other blocks read buckets (bucket.grantRead → GetObject* +
+	// ListBucket).
+	(handler as cdk.aws_lambda.Function).addToRolePolicy(new iam.PolicyStatement({
+		actions: ['s3:ListBucket'],
+		resources: [configBucket.bucketArn],
 	}));
 }
